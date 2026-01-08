@@ -1,0 +1,201 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model Degree {
+  id           String    @id @default(cuid())
+  fullName     String
+  abbreviation String    @unique
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  teachers     Teacher[]
+  teacherCoefficients TeacherCoefficient[]
+
+  @@map("degrees")
+}
+
+model Department {
+  id          String    @id @default(cuid())
+  fullName    String
+  abbreviation String   @unique
+  description String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  teachers    Teacher[]
+
+  @@map("departments")
+}
+
+model Teacher {
+  id           String    @id @default(cuid())
+  employeeCode String    @unique
+  fullName     String
+  dateOfBirth  DateTime
+  phone        String
+  email        String    @unique
+  departmentId String
+  degreeId     String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  department   Department   @relation(fields: [departmentId], references: [id])
+  degree       Degree       @relation(fields: [degreeId], references: [id])
+  assignments  Assignment[]
+  teacherPayments TeacherPayment[]
+
+  @@map("teachers")
+}
+
+model Subject {
+  id          String  @id @default(cuid())
+  code        String  @unique
+  name        String
+  credits     Int
+  coefficient Float   // Hệ số học phần (dùng trong tính tiền)
+  periods     Int     // Số tiết (dùng trong tính tiền)
+  isActive    Boolean @default(true) // Loại trừ các môn đồ án
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  classes     Class[]
+
+  @@map("subjects")
+}
+
+model Semester {
+  id           String    @id @default(cuid())
+  name         String
+  academicYear String
+  startDate    DateTime
+  endDate      DateTime
+  isCompleted  Boolean   @default(false) // Đánh dấu kì học đã kết thúc
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  classes      Class[]
+  teacherPayments TeacherPayment[]
+
+  @@map("semesters")
+}
+
+model Class {
+  id           String    @id @default(cuid())
+  semesterId   String
+  subjectId    String
+  classCode    String    @unique
+  className    String
+  studentCount Int       // Có thể cập nhật trong kì
+  finalStudentCount Int? // Số sinh viên cuối kì (dùng để tính tiền)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  semester     Semester     @relation(fields: [semesterId], references: [id])
+  subject      Subject      @relation(fields: [subjectId], references: [id])
+  assignments  Assignment[]
+
+  @@map("classes")
+}
+
+model Assignment {
+  id           String    @id @default(cuid())
+  classId      String    @unique // Mỗi lớp chỉ có 1 giáo viên
+  teacherId    String
+  role         String    @default("Giảng viên chính")
+  assignedDate DateTime
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  class        Class     @relation(fields: [classId], references: [id])
+  teacher      Teacher   @relation(fields: [teacherId], references: [id])
+
+  @@map("assignments")
+}
+
+// UC3.1: Định mức tiền theo tiết
+model PaymentRate {
+  id           String   @id @default(cuid())
+  baseRate     Float    // Số tiền chuẩn cho 1 tiết
+  academicYear String   @unique // Năm học (VD: "2024-2025") - Mỗi năm học chỉ có 1 định mức
+  fromDate     DateTime // Ngày bắt đầu có hiệu lực
+  toDate       DateTime // Ngày kết thúc có hiệu lực
+  isActive     Boolean  @default(true)
+  description  String?  // Mô tả
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("payment_rates")
+}
+
+// UC3.2: Hệ số giáo viên theo bằng cấp
+model TeacherCoefficient {
+  id          String  @id @default(cuid())
+  degreeId    String
+  academicYear String // Năm học (VD: "2024-2025")
+  coefficient Float   // Hệ số theo bằng cấp (VD: TS=2.5, ThS=2.0, CĐ=1.5)
+  description String? // Mô tả
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  degree      Degree  @relation(fields: [degreeId], references: [id])
+
+  @@unique([degreeId, academicYear])
+  @@map("teacher_coefficients")
+}
+
+// UC3.3: Hệ số lớp theo số sinh viên
+model ClassCoefficientRule {
+  id           String  @id @default(cuid())
+  academicYear String  // Năm học (VD: "2024-2025")
+  minStudents  Int     // Số sinh viên tối thiểu
+  maxStudents  Int?    // Số sinh viên tối đa (null = không giới hạn)
+  coefficient  Float   // Hệ số áp dụng
+  description  String? // Mô tả (VD: "Lớp nhỏ: 1-15 SV")
+  isActive     Boolean @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([academicYear, minStudents, maxStudents])
+  @@map("class_coefficient_rules")
+}
+
+// UC3.4: Tính tiền dạy cho giáo viên
+model TeacherPayment {
+  id          String  @id @default(cuid())
+  teacherId   String
+  semesterId  String
+  totalAmount Float   // Tổng tiền dạy
+  calculation Json    // Chi tiết tính toán cho từng lớp
+  calculatedAt DateTime @default(now()) // Thời điểm tính
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  teacher     Teacher  @relation(fields: [teacherId], references: [id])
+  semester    Semester @relation(fields: [semesterId], references: [id])
+
+  @@unique([teacherId, semesterId])
+  @@map("teacher_payments")
+}
+
+// Lịch sử sao chép hệ số giáo viên
+model CoefficientHistory {
+  id               String   @id @default(cuid())
+  sourceYear       String   // Năm học nguồn
+  targetYear       String   // Năm học đích
+  copiedCount      Int      // Số lượng hệ số đã sao chép
+  copiedData       Json     // Chi tiết các hệ số đã sao chép
+  performedBy      String?  // Người thực hiện (có thể mở rộng sau)
+  notes            String?  // Ghi chú
+  createdAt        DateTime @default(now())
+
+  @@map("coefficient_histories")
+}
